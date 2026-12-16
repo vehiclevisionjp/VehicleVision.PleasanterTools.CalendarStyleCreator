@@ -33,6 +33,12 @@ public sealed class ApiStyleSink(string baseUrl, string apiKey, int? tenantId = 
     public async Task WriteAsync(StyleSet set, CancellationToken cancel)
     {
         ValidateBaseUrl(baseUrl, allowInsecureHttp);
+        // 空・空白だけの API キーは、DotNetClient 0.6.0 から通信の前の ArgumentException（日本語の文言）になる。未設定と同じ扱いで止める。
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new UserError($"Set {Options.PleasanterApiKeyVariable}.");
+        }
+
         using var gateway = new PleasanterGateway(baseUrl, apiKey, client, allowInsecureHttp);
         var existing = await ListAsync(gateway, cancel);
         foreach (var style in set.Styles)

@@ -296,6 +296,13 @@ Reject(() => ApiStyleSink.ValidateBaseUrl("http://pleasanter.local", false), "Ex
         using var allowedHttp = new HttpClient(allowedFake);
         await new ApiStyleSink("http://pl.test/", "KEY-123", null, allowedHttp).WriteAsync(StyleSet.Create("vvcsc_", generated, [], false), default);
         Check(allowedFake.Created == 3, "The sink sends to a non-loopback http URL when the environment variable allows it");
+        foreach (var emptyKey in new[] { "", "   " })
+        {
+            var emptyKeyFake = new FakePleasanter();
+            using var emptyKeyHttp = new HttpClient(emptyKeyFake);
+            Reject(() => new ApiStyleSink("https://pl.test/", emptyKey, null, emptyKeyHttp).WriteAsync(StyleSet.Create("vvcsc_", generated, [], false), default).GetAwaiter().GetResult(), "An empty API key is reported like an unset one (DotNetClient 0.6.0)");
+            Check(emptyKeyFake.Created == 0, "An empty API key sends nothing");
+        }
     }
     finally
     {
