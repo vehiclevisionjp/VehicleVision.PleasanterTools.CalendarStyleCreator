@@ -1,7 +1,7 @@
 param([ValidateSet('win-x86','win-x64','linux-x64')][string]$Platform = $(if ($IsWindows) { 'win-x64' } else { 'linux-x64' }), [string]$PackageDirectory = 'artifacts/package', [string]$DotnetPath = 'dotnet')
 $ErrorActionPreference = 'Stop'
 $repoPath = (Get-Location).Path
-$version = ([xml](Get-Content (Join-Path $repoPath 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+$version = ([xml](Get-Content (Join-Path $repoPath 'Directory.Build.props') -Raw)).Project.PropertyGroup.VersionPrefix | Where-Object { $_ } | Select-Object -First 1
 $zipPath = Join-Path $repoPath (Join-Path $PackageDirectory "VehicleVision.PleasanterTools.CalendarStyleCreator-$version-portable.zip")
 if (-not (Test-Path -LiteralPath $zipPath)) { throw 'Build the distribution ZIP before running App Service smoke checks.' }
 $smokeHome = Join-Path $repoPath ('temp/appservice-' + [guid]::NewGuid().ToString('N'))
@@ -48,7 +48,7 @@ try {
         # 既定のパラメーター（Pleasanter と同じ App_Data/Parameters 構成）が配布物に含まれる。
         foreach ($file in 'Holidays.json', 'Style.json', 'Placement.json') { if (-not (Test-Path -LiteralPath (Join-Path $wwwroot "CalendarStyleCreator/App_Data/Parameters/$file"))) { throw "Default parameter file is missing from the package: $file" } }
         $script:count++
-        # ネットワークを使わない取得元（CSV のみ）で、本体の ExtendedStyles フォルダへ書き出す。
+        # ネットワークを使わない取得元（CSV のみ）で、本体の ExtendedStyles フォルダへエクスポートする。
         Invoke-Checked -Arguments @('generate','/calendar-id','none','/csv',$csv,'/from','2026','/to','2027','/output',$styles) -ExpectedText 'Done. 7 holiday'
         $core = Join-Path $styles 'vvcsc_core.css'
         $year = Join-Path $styles 'vvcsc_2026.css'
@@ -80,8 +80,9 @@ try {
         Invoke-Checked -Arguments @('generate','/ical-url','http://example.invalid/a.ics','/output',$styles) -ExpectedExit 2 -ExpectedText 'must be an absolute https URL'
         # API 登録: 到達できない URL でも資格情報を出力せず、英語のエラーで終了する。
         $env:CALENDARSTYLE_PLEASANTER_API_KEY = 'PRIVATE_TEST_MARKER_DO_NOT_LOG'
-        Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','http://127.0.0.1:1') -ExpectedExit 2 -ExpectedText 'WARNING: The API key is sent over http'
-        Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','ftp://pleasanter.example.invalid') -ExpectedExit 2 -ExpectedText 'http or https'
+        Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','http://127.0.0.1:1') -ExpectedExit 2 -ExpectedText 'Could not connect to Pleasanter'
+        Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','http://pleasanter.example.invalid') -ExpectedExit 2 -ExpectedText 'must be https'
+        Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','ftp://pleasanter.example.invalid') -ExpectedExit 2 -ExpectedText 'must be https'
     } finally { Pop-Location }
 } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }

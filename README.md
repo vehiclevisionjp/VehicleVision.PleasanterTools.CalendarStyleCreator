@@ -17,7 +17,7 @@ Pleasanter のカレンダー表示で休日を色分け・名称表示するた
 
 | 方式 | コマンド | 内容 |
 | --- | --- | --- |
-| ファイル配置 | `generate` | `App_Data/Parameters/ExtendedStyles/` に `.css` を書き出す（全サイトに適用） |
+| ファイル配置 | `generate` | `App_Data/Parameters/ExtendedStyles/` に `.css` をエクスポートする（全サイトに適用） |
 | API 登録 | `register` | Extensions API で拡張スタイルを登録・更新する（同名は更新） |
 
 ## 使う
@@ -31,7 +31,7 @@ dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll generate /p "C:\we
 | オプション | 内容 |
 | --- | --- |
 | `/calendar-id a,b` | Google カレンダー ID をカンマ区切りで複数指定（`GoogleCalendarIds` を上書き）。`none` で Google を使わない |
-| `/ical-url <url,...>` | iCal（.ics）の https URL をカンマ区切りで複数指定。`IcalUrls` を上書き。既定の日本の祝日にも足される |
+| `/ical-url <url,...>` | iCal（.ics）の https URL（検証用の `http` は下記）をカンマ区切りで複数指定。`IcalUrls` を上書き。既定の日本の祝日にも足される |
 | `/csv <file>` | CSV からも読む。同じ日付は CSV が優先 |
 | `/from 2026 /to 2027` | 出力する年の範囲（既定: 今年と来年）。範囲外の休日と土日は出力しない |
 | `/holiday-bg` `/saturday-bg` `/weekday-bg` `/holiday-text` `/saturday-text` `/weekday-text` | 色（`#rrggbb` または色名）。平日の既定は背景なし（`transparent`）・文字色は継承（`inherit`） |
@@ -57,13 +57,19 @@ $env:CALENDARSTYLE_ICAL_BEARER_TOKEN = "..."
 dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll generate /ical-url "https://example.com/holidays.ics" /output ...
 ```
 
-https のみ使えます。認証付きの場合はリダイレクトを追従せず、資格情報を別のホストへ送りません。Google の「非公開 iCal 形式のアドレス」のように URL 自体が秘密の場合も `/ical-url` で指定できます（URL はメッセージに出しません）。
+https のみ使えます（`http` は `localhost`・`127.0.0.1`・`[::1]` のループバックだけ）。認証付きの場合はリダイレクトを追従せず、資格情報を別のホストへ送りません。Google の「非公開 iCal 形式のアドレス」のように URL 自体が秘密の場合も `/ical-url` で指定できます（URL はメッセージに出しません）。
+
+社内の検証環境などで、ループバック以外の `http` の iCal を取得したい場合だけ、Pleasanter への接続と同じ環境変数 `PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください（[平文の `http`](#api-登録)と共通）。**認証を付けた場合、Bearer トークンやパスワードが暗号化されずに流れます。本番では使わないでください。** 許可しても `http`・`https` 以外のスキーム（`file`・`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
 
 ## CSV と取得元の併用
 
 CSV は [内閣府の「国民の祝日」CSV](https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv) をそのまま読めます（Shift_JIS・UTF-8 どちらも可）。自作する場合は `日付,名前[,種類]` の 1 行 1 日です（例: [examples/holidays.csv](examples/holidays.csv)）。
 
 Google カレンダー（`GoogleCalendarIds`）・iCal・CSV は併用でき、すべての取得元の日付を 1 つにまとめます。日付ごとの色は 3 種類で、CSV の第 3 列（種類）で指定します。Google カレンダーと iCal の予定は日祝です。
+
+iCal の終日予定は、`DTEND`（その日を含まない）または `DURATION` までの**各日**を休日にします（例: 12/29〜1/3 の休業）。時間指定の予定は開始日の 1 日だけです。1 つの予定で展開するのは 366 日までで、超えると警告して切ります。
+
+iCal の繰り返し予定（`RRULE`）は、`FREQ`（YEARLY・MONTHLY・WEEKLY・DAILY）・`INTERVAL`・`COUNT`・`UNTIL`・`BYMONTH`・`BYMONTHDAY`（負の値も可）・`BYDAY`（序数なし）を展開し、`EXDATE` と `RECURRENCE-ID`（同じ `UID` の回の置き換え・取り消し）も扱います。対応外の規則（`BYSETPOS`・序数つきの `BYDAY`（毎月第 2 月曜など）など）は、警告を出して最初の 1 回だけを使います。1 つの予定で展開するのは 1000 回までです。
 
 | 種類（CSV の第 3 列） | 色 |
 | --- | --- |
@@ -100,7 +106,13 @@ dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll register /url http
 テナントの拡張機能 API（`AllowExtensionsApi`）を有効にし、拡張機能を管理できるユーザーの API キーを使います。同名の拡張スタイルがあれば更新し、内容が同じなら何もしません。
 
 - **テナント**: 拡張は API キーの持ち主のテナントに登録されます。別のテナントにする場合は `/tenant-id` を指定します。登録した拡張スタイルは、テナントに関係なく Pleasanter 全体に適用されます（本体は全テナントの拡張を起動時に読み込みます）。
-- **http**: Pleasanter の API に https の制限はないため http の URL も使えますが、API キーが平文で流れるため警告を出します。
+- **URL**: API キーが本文に載るため、`https` の URL だけ使えます（`http` は `localhost`・`127.0.0.1`・`[::1]` のループバックだけ）。URL に資格情報（`user:pass@`）・クエリ（`?`）・フラグメント（`#`）は含められません。リダイレクトは辿りません。
+- **平文の `http`（検証用だけ）**: ループバック以外の `http`（例: `http://pleasanter.local`）は、既定では拒否します。社内の検証環境などで、どうしても `http` の Pleasanter へ登録する場合だけ、環境変数 `PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください。**API キーを含むリクエストの本文が暗号化されずに流れます。本番では使わないでください。** 許可しても、資格情報・クエリ・フラグメント、`http`・`https` 以外のスキーム（`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
+
+```powershell
+$env:PLEASANTER_ALLOW_INSECURE_HTTP = "true"   # 検証用だけ
+dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll register /url http://pleasanter.local
+```
 
 ## パラメーター（固定の設定）
 
@@ -135,7 +147,15 @@ App Service への配置は [App Service への配置](_documents/AppService導�
 
 ## 貢献・ライセンス
 
-AGPL-3.0-or-later で提供しています（[ライセンスの説明](LICENSING.md)）。
+**デュアルライセンス**で提供します。詳細は [ライセンスの説明](LICENSING.md) を参照してください。
+
+| | ライセンス | 想定する利用 |
+| --- | --- | --- |
+| A | [GNU AGPL v3 以降](LICENSE) | オープンソースとして利用・改変・再配布する場合 |
+| B | [株式会社ピー・エム・シー ITソリューション事業部の商用ライセンス](LICENSE-COMMERCIAL.md) | AGPL の義務を負わずに利用したい場合（個別契約） |
+
+公開済みの版（v0.1.0）は、受け取った時点の AGPL-3.0-or-later のままです。
+
 貢献を取り込む前に [CLA](CLA.md) への署名が必要です。手順は [貢献のしかた](CONTRIBUTING.md) を参照してください。
 
 ## 開発者向け

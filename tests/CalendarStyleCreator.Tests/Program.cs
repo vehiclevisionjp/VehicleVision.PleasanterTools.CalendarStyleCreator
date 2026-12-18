@@ -40,8 +40,55 @@ var google = IcalHolidaySource.Parse(ics, 2026, 2027);
 Check(google.Count == 2 && google[0] == new Holiday(new DateOnly(2026, 1, 1), "元日"), "iCal date and summary");
 Check(google[1].Name == "成人の日", "iCal folded line is joined");
 
+// iCal: 複数日の終日予定（DTEND は含まない）・年跨ぎ・DURATION・時間指定・上限
+string Ev(string lines) => "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n" + lines.Replace("\n", "\r\n") + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+var multi = IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20261229\nDTEND;VALUE=DATE:20270104\nSUMMARY:年末年始休業"), 2026, 2027);
+Check(multi.Count == 6 && multi[0].Date == new DateOnly(2026, 12, 29) && multi[5].Date == new DateOnly(2027, 1, 3) && multi.All(h => h.Name == "年末年始休業"), "iCal multi-day all-day event covers DTSTART to the day before DTEND");
+var crossing = IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20261229\nDTEND;VALUE=DATE:20270104\nSUMMARY:x"), 2027, 2027);
+Check(crossing.Count == 3 && crossing[0].Date == new DateOnly(2027, 1, 1), "iCal multi-day event is filtered per day by year");
+Check(IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20260101\nSUMMARY:x"), 2026, 2026).Count == 1, "iCal all-day event without DTEND is one day");
+Check(IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20260101\nDTEND;VALUE=DATE:20260101\nSUMMARY:x"), 2026, 2026).Count == 1, "iCal DTEND not after DTSTART is one day");
+Check(IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20260101\nDURATION:P3D\nSUMMARY:x"), 2026, 2026).Count == 3, "iCal DURATION in days");
+Check(IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20260101\nDURATION:P1W\nSUMMARY:x"), 2026, 2026).Count == 7, "iCal DURATION in weeks");
+Check(IcalHolidaySource.Parse(Ev("DTSTART:20260101T090000Z\nDTEND:20260105T090000Z\nSUMMARY:x"), 2026, 2026).Count == 1, "iCal timed event is one day");
+Check(IcalHolidaySource.Parse(Ev("DTSTART;VALUE=DATE:20260101\nDTEND;VALUE=DATE:20300101\nSUMMARY:x"), 2026, 2030).Count == IcalHolidaySource.MaxSpanDays, "iCal span is capped");
+
+// iCal: 繰り返し（RRULE・EXDATE・RECURRENCE-ID）
+var yearly = IcalHolidaySource.Parse(Ev("UID:a\nDTSTART;VALUE=DATE:20250401\nRRULE:FREQ=YEARLY\nSUMMARY:創立記念日"), 2026, 2027);
+Check(yearly.Select(h => h.Date).SequenceEqual([new DateOnly(2026, 4, 1), new DateOnly(2027, 4, 1)]), "RRULE yearly within the year range");
+var weekly = IcalHolidaySource.Parse(Ev("UID:b\nDTSTART;VALUE=DATE:20260105\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=5\nSUMMARY:定休"), 2026, 2026);
+Check(weekly.Select(h => h.Date).SequenceEqual([new DateOnly(2026, 1, 5), new DateOnly(2026, 1, 7), new DateOnly(2026, 1, 12), new DateOnly(2026, 1, 14), new DateOnly(2026, 1, 19)]), "RRULE weekly BYDAY with COUNT");
+var monthly = IcalHolidaySource.Parse(Ev("UID:c\nDTSTART;VALUE=DATE:20260131\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-1;UNTIL=20260430\nSUMMARY:月末"), 2026, 2026);
+Check(monthly.Select(h => h.Date).SequenceEqual([new DateOnly(2026, 1, 31), new DateOnly(2026, 2, 28), new DateOnly(2026, 3, 31), new DateOnly(2026, 4, 30)]), "RRULE monthly last day with UNTIL");
+var every2 = IcalHolidaySource.Parse(Ev("UID:d\nDTSTART;VALUE=DATE:20260101\nRRULE:FREQ=DAILY;INTERVAL=10;COUNT=3\nSUMMARY:x"), 2026, 2026);
+Check(every2.Select(h => h.Date.Day).SequenceEqual([1, 11, 21]), "RRULE daily INTERVAL and COUNT");
+var exd = IcalHolidaySource.Parse(Ev("UID:e\nDTSTART;VALUE=DATE:20260401\nRRULE:FREQ=YEARLY\nEXDATE;VALUE=DATE:20270401\nSUMMARY:x"), 2026, 2028);
+Check(exd.Select(h => h.Date.Year).SequenceEqual([2026, 2028]), "EXDATE removes an occurrence");
+var multiRec = IcalHolidaySource.Parse(Ev("UID:f\nDTSTART;VALUE=DATE:20261229\nDTEND;VALUE=DATE:20270102\nRRULE:FREQ=YEARLY\nSUMMARY:x"), 2027, 2027);
+Check(multiRec.Count == 1 + 3 && multiRec[0].Date == new DateOnly(2027, 1, 1), "Recurring multi-day event overlaps into the next year");
+var recurrenceOverride = IcalHolidaySource.Parse(
+    "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:g\r\nDTSTART;VALUE=DATE:20260401\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:x\r\nEND:VEVENT\r\n"
+    + "BEGIN:VEVENT\r\nUID:g\r\nRECURRENCE-ID;VALUE=DATE:20270401\r\nDTSTART;VALUE=DATE:20270402\r\nSUMMARY:moved\r\nEND:VEVENT\r\n"
+    + "BEGIN:VEVENT\r\nUID:g\r\nRECURRENCE-ID;VALUE=DATE:20280401\r\nDTSTART;VALUE=DATE:20280401\r\nSTATUS:CANCELLED\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", 2026, 2028);
+Check(recurrenceOverride.Select(h => h.Date).SequenceEqual([new DateOnly(2026, 4, 1), new DateOnly(2027, 4, 2)]), "RECURRENCE-ID replaces and cancels occurrences");
+var unsupported = IcalHolidaySource.Parse(Ev("UID:h\nDTSTART;VALUE=DATE:20260112\nRRULE:FREQ=MONTHLY;BYDAY=2MO\nSUMMARY:x"), 2026, 2027);
+Check(unsupported.Count == 1, "Unsupported RRULE (ordinal BYDAY) uses only the first occurrence");
+Check(IcalHolidaySource.Parse(Ev("UID:i\nDTSTART;VALUE=DATE:20260101\nRRULE:FREQ=DAILY\nSUMMARY:x"), 2026, 2040).Count == IcalRecurrence.MaxOccurrences, "RRULE expansion is capped");
+
 // iCal URL
 Reject(() => IcalHolidaySource.ValidateUrl("http://example.com/a.ics"), "iCal URL must be https");
+Reject(() => IcalHolidaySource.ValidateUrl("http://example.com/a.ics", false), "iCal URL non-loopback http is rejected when explicitly not allowed");
+IcalHolidaySource.ValidateUrl("http://localhost:8080/a.ics", false);
+passed++;
+foreach (var insecureIcal in new[] { "http://example.com/a.ics", "http://192.168.0.10:8080/a.ics", "https://example.com/a.ics" })
+{
+    IcalHolidaySource.ValidateUrl(insecureIcal, true);
+    passed++;
+}
+foreach (var badIcal in new[] { "file:///x.ics", "ftp://example.com/a.ics", "example.com/a.ics", "" })
+{
+    Reject(() => IcalHolidaySource.ValidateUrl(badIcal, true), "iCal URL is rejected even when insecure http is allowed: " + badIcal);
+}
 Reject(() => Options.Parse(["generate", "/output", "o", "/ical-url", "file:///x.ics"]), "iCal URL scheme");
 var byUrl = Options.Parse(["generate", "/output", "o", "/ical-url", "https://a.example/x.ics, https://b.example/y.ics"]);
 Check(byUrl.IcalUrls.Count == 2 && byUrl.CalendarIds.SequenceEqual([GoogleCalendarHolidaySource.JapaneseHolidays]), "Multiple iCal URLs are added to the configured calendars");
@@ -198,12 +245,70 @@ foreach (var badPrefix in new[] { "", "_x", "a b", "a/b", "../x", new string('a'
 }
 
 Reject(() => Options.Parse(["generate", "/csv", "h.csv", "/output", "o", "/tenant-id", "1"]), "/tenant-id applies to register only");
-Check(Options.Parse(["register", "/csv", "h.csv", "/url", "http://pleasanter.local", "/tenant-id", "3"]).TenantId == 3, "register accepts http and a tenant ID");
+Check(Options.Parse(["register", "/csv", "h.csv", "/url", "https://pleasanter.local", "/tenant-id", "3"]).TenantId == 3, "register accepts a tenant ID");
 
 // Extensions API
-Reject(() => ApiStyleSink.ValidateBaseUrl("ftp://pleasanter.example.com"), "Pleasanter URL must be http or https");
-ApiStyleSink.ValidateBaseUrl("http://pleasanter.local");
-ApiStyleSink.ValidateBaseUrl("https://pleasanter.example.com/");
+foreach (var badUrl in new[] { "ftp://pleasanter.example.com", "http://pleasanter.local", "http://192.168.0.10", "https://user:pass@pleasanter.example.com", "https://pleasanter.example.com/?x=1", "https://pleasanter.example.com/#f", "pleasanter.example.com", "" })
+{
+    Reject(() => ApiStyleSink.ValidateBaseUrl(badUrl), "Pleasanter URL is rejected: " + badUrl);
+    Reject(() => Options.Parse(["register", "/csv", "h.csv", "/url", badUrl]), "register rejects the URL early: " + badUrl);
+}
+
+foreach (var goodUrl in new[] { "https://pleasanter.example.com/", "https://pleasanter.example.com/pleasanter", "http://localhost:8080", "http://127.0.0.1", "http://[::1]:5000" })
+{
+    ApiStyleSink.ValidateBaseUrl(goodUrl);
+    passed++;
+}
+
+// 平文 http の許可（PLEASANTER_ALLOW_INSECURE_HTTP / AllowInsecureHttp）。許可なしの挙動は上のとおり変わらない。
+Check(!Options.ParseAllowInsecureHttp(null) && !Options.ParseAllowInsecureHttp("") && !Options.ParseAllowInsecureHttp("1") && !Options.ParseAllowInsecureHttp("false") && !Options.ParseAllowInsecureHttp("yes"), "Insecure http is off unless the value is true");
+Check(Options.ParseAllowInsecureHttp("true") && Options.ParseAllowInsecureHttp("TRUE"), "Insecure http is on for true (case-insensitive)");
+foreach (var insecureUrl in new[] { "http://pleasanter.local", "http://192.168.0.10:8080", "http://pleasanter:8080/pleasanter", "https://pleasanter.example.com/" })
+{
+    ApiStyleSink.ValidateBaseUrl(insecureUrl, true);
+    passed++;
+}
+foreach (var alwaysBad in new[] { "ftp://pleasanter.example.com", "http://user:pass@pleasanter.local", "https://user:pass@pleasanter.example.com", "http://pleasanter.local/?x=1", "http://pleasanter.local/#f", "https://pleasanter.example.com/?x=1", "pleasanter.local", "" })
+{
+    Reject(() => ApiStyleSink.ValidateBaseUrl(alwaysBad, true), "Pleasanter URL is rejected even when insecure http is allowed: " + alwaysBad);
+}
+
+Reject(() => ApiStyleSink.ValidateBaseUrl("http://pleasanter.local", false), "Explicit false rejects non-loopback http");
+{
+    var saved = Environment.GetEnvironmentVariable(Options.AllowInsecureHttpVariable);
+    try
+    {
+        Environment.SetEnvironmentVariable(Options.AllowInsecureHttpVariable, null);
+        Check(!Options.Parse(["register", "/csv", "h.csv", "/url", "https://pleasanter.local"]).AllowInsecureHttp, "AllowInsecureHttp defaults to false");
+        Reject(() => Options.Parse(["register", "/csv", "h.csv", "/url", "http://pleasanter.local"]), "register rejects non-loopback http by default");
+        Reject(() => Options.Parse(["generate", "/output", "o", "/ical-url", "http://example.com/a.ics"]), "generate rejects a non-loopback http iCal URL by default");
+        Environment.SetEnvironmentVariable(Options.AllowInsecureHttpVariable, "true");
+        var allowed = Options.Parse(["register", "/csv", "h.csv", "/url", "http://pleasanter.local:8080"]);
+        Check(allowed.AllowInsecureHttp && allowed.PleasanterUrl == "http://pleasanter.local:8080", "The environment variable allows register with a non-loopback http URL");
+        Reject(() => Options.Parse(["register", "/csv", "h.csv", "/url", "http://u:p@pleasanter.local"]), "register still rejects credentials with the environment variable");
+        Reject(() => Options.Parse(["register", "/csv", "h.csv", "/url", "ftp://pleasanter.local"]), "register still rejects ftp with the environment variable");
+        Check((allowed with { AllowInsecureHttp = false }).AllowInsecureHttp == false, "AllowInsecureHttp can be set explicitly");
+        Check(Options.Parse(["generate", "/output", "o", "/ical-url", "http://example.com/a.ics"]).IcalUrls[0].Url == "http://example.com/a.ics", "The environment variable allows a non-loopback http iCal URL");
+        Reject(() => Options.Parse(["generate", "/output", "o", "/ical-url", "ftp://example.com/a.ics"]), "iCal URL still rejects ftp with the environment variable");
+        using var http = new HttpClient(new FakePleasanter());
+        Reject(() => new ApiStyleSink("http://pl.test/", "KEY-123", null, http, allowInsecureHttp: false).WriteAsync(StyleSet.Create("vvcsc_", generated, [], false), default).GetAwaiter().GetResult(), "The sink rejects non-loopback http when explicitly not allowed");
+        var allowedFake = new FakePleasanter();
+        using var allowedHttp = new HttpClient(allowedFake);
+        await new ApiStyleSink("http://pl.test/", "KEY-123", null, allowedHttp).WriteAsync(StyleSet.Create("vvcsc_", generated, [], false), default);
+        Check(allowedFake.Created == 3, "The sink sends to a non-loopback http URL when the environment variable allows it");
+        foreach (var emptyKey in new[] { "", "   " })
+        {
+            var emptyKeyFake = new FakePleasanter();
+            using var emptyKeyHttp = new HttpClient(emptyKeyFake);
+            Reject(() => new ApiStyleSink("https://pl.test/", emptyKey, null, emptyKeyHttp).WriteAsync(StyleSet.Create("vvcsc_", generated, [], false), default).GetAwaiter().GetResult(), "An empty API key is reported like an unset one (DotNetClient 0.6.0)");
+            Check(emptyKeyFake.Created == 0, "An empty API key sends nothing");
+        }
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable(Options.AllowInsecureHttpVariable, saved);
+    }
+}
 {
     var pl = new FakePleasanter();
     using var http = new HttpClient(pl);
@@ -230,9 +335,71 @@ ApiStyleSink.ValidateBaseUrl("https://pleasanter.example.com/");
     pl.Mode = "forbidden";
     try { await sink.WriteAsync(set, default); throw new Exception("FAIL: 403 expected"); }
     catch (UserError e) { Check(e.Message.Contains("AllowExtensionsApi") && !e.Message.Contains("KEY-123"), "403 explains AllowExtensionsApi without leaking the API key"); }
+    foreach (var (mode, expected) in new[] { ("unauthorized", "401"), ("down", "Could not connect"), ("redirect", "status 307"), ("server-error", "status 503"), ("body-429", "status 429") })
+    {
+        pl.Mode = mode;
+        try { await sink.WriteAsync(set, default); throw new Exception("FAIL: failure expected for " + mode); }
+        catch (UserError e) { Check(e.Message.Contains(expected) && !e.Message.Contains("KEY-123"), $"{mode}: reported as '{expected}' without leaking the API key"); }
+    }
+
+    pl.Mode = "";
+    using var canceled = new CancellationTokenSource();
+    canceled.Cancel();
+    try { await sink.WriteAsync(set, canceled.Token); throw new Exception("FAIL: cancel expected"); }
+    catch (OperationCanceledException) { passed++; }
     pl.Mode = "duplicate";
     try { await sink.WriteAsync(set, default); throw new Exception("FAIL: duplicate expected"); }
     catch (UserError e) { Check(e.Message.Contains("Multiple"), "Duplicate names are reported"); }
+}
+
+// 既定の HttpClient（PleasanterHttp）はリダイレクトを辿らない（307 は本文ごと再送されるため、API キーが転送先へ渡る）。ループバックの実サーバーで確かめる。
+{
+    static int FreePort()
+    {
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
+
+    var (portA, portB) = (FreePort(), FreePort());
+    using var a = new System.Net.HttpListener();
+    using var b = new System.Net.HttpListener();
+    a.Prefixes.Add($"http://127.0.0.1:{portA}/");
+    b.Prefixes.Add($"http://127.0.0.1:{portB}/");
+    a.Start();
+    b.Start();
+    var forwarded = 0;
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            while (true)
+            {
+                var ctx = await a.GetContextAsync();
+                ctx.Response.StatusCode = 307;
+                ctx.Response.RedirectLocation = $"http://127.0.0.1:{portB}/api/extensions/get";
+                ctx.Response.Close();
+            }
+        }
+        catch (Exception) { }
+    });
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            while (true)
+            {
+                var ctx = await b.GetContextAsync();
+                Interlocked.Increment(ref forwarded);
+                ctx.Response.Close();
+            }
+        }
+        catch (Exception) { }
+    });
+    try { await new ApiStyleSink($"http://127.0.0.1:{portA}", "KEY-123").WriteAsync(set, default); throw new Exception("FAIL: 307 expected"); }
+    catch (UserError e) { Check(e.Message.Contains("status 307") && forwarded == 0, "The default client does not follow redirects (the API key is not forwarded)"); }
 }
 
 // File sink
@@ -285,9 +452,35 @@ sealed class FakePleasanter : HttpMessageHandler
     public void AddForeign(int id, string name) => Items[id] = new() { ["ExtensionType"] = "Style", ["ExtensionName"] = name, ["Body"] = "/* other */", ["ExtensionSettings"] = new System.Text.Json.Nodes.JsonObject { ["Name"] = name }.ToJsonString() };
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         var path = request.RequestUri!.AbsolutePath;
         var body = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancel))!;
         static HttpResponseMessage Json(string json) => new() { Content = new StringContent(json) };
+        if (Mode == "unauthorized")
+        {
+            return Json("""{"StatusCode":401,"Message":"Unauthorized"}""");
+        }
+
+        if (Mode == "body-429")
+        {
+            return Json("""{"StatusCode":429,"Message":"Too many"}""");
+        }
+
+        if (Mode == "down")
+        {
+            throw new HttpRequestException("connection refused");
+        }
+
+        if (Mode == "redirect")
+        {
+            return new HttpResponseMessage(System.Net.HttpStatusCode.TemporaryRedirect);
+        }
+
+        if (Mode == "server-error")
+        {
+            return new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable) { Content = new StringContent("<html>") };
+        }
+
         if (Mode == "forbidden")
         {
             return Json("""{"StatusCode":403,"Message":"Forbidden"}""");
