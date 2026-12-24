@@ -61,6 +61,23 @@ https のみ使えます（`http` は `localhost`・`127.0.0.1`・`[::1]` のル
 
 社内の検証環境などで、ループバック以外の `http` の iCal を取得したい場合だけ、Pleasanter への接続と同じ環境変数 `PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください（[平文の `http`](#api-登録)と共通）。**認証を付けた場合、Bearer トークンやパスワードが暗号化されずに流れます。本番では使わないでください。** 許可しても `http`・`https` 以外のスキーム（`file`・`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
 
+### 引数の書式とシェル補完
+
+オプションはこれまでの `/名前 値` のほか `--名前`・`-名前` でも指定でき、値は `名前 値`・`名前=値`・`名前:値` のいずれでも渡せます。版は `--version` で確認できます。
+大文字小文字は区別しません（値は区別する場合があります）。`-?`・`/?` でもヘルプを表示します。
+これまでの書式は、そのまま使えます。
+
+シェル補完のスクリプトは `completion` で出力します。
+
+```sh
+# bash（zsh は zsh、PowerShell は powershell を指定）
+source <(VehicleVision.PleasanterTools.CalendarStyleCreator completion bash)
+```
+
+```powershell
+VehicleVision.PleasanterTools.CalendarStyleCreator completion powershell | Out-String | Invoke-Expression
+```
+
 ## CSV と取得元の併用
 
 CSV は [内閣府の「国民の祝日」CSV](https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv) をそのまま読めます（Shift_JIS・UTF-8 どちらも可）。自作する場合は `日付,名前[,種類]` の 1 行 1 日です（例: [examples/holidays.csv](examples/holidays.csv)）。

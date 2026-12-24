@@ -16,6 +16,21 @@ void Reject(Action action, string name)
     throw new Exception("FAIL: " + name);
 }
 
+// 共通の書式
+string Normalized(params string[] input) => string.Join(' ', CommonSyntax.Normalize(input));
+Check(Normalized("generate", "--output:out", "-P=/opt/pleasanter", "--PRUNE") == "generate /p /opt/pleasanter /output out /prune", "Common option syntax is rewritten to the existing syntax");
+Check(Normalized("generate", "/output", "out") == "generate /output out", "Existing syntax is passed through");
+Check(Normalized("generate", "--opt-p", "x") == "generate --opt-p x", "Internal placeholder names are not accepted");
+Check(Normalized("generate", "--bogus") == "generate --bogus", "Unknown options keep the existing error");
+Check(Normalized("generate", "-?") == "help" && Normalized("--help") == "help" && Normalized("--version") == "--version", "Common help and version forms");
+using (var completionOut = new StringWriter())
+using (var completionError = new StringWriter())
+{
+    var code = await CommonSyntax.RunCompletionAsync(["completion", "bash"], completionOut, completionError);
+    Check(code == 0 && completionOut.ToString().Contains("first-day-of-week", StringComparison.Ordinal)
+        && !completionOut.ToString().Contains("opt-p", StringComparison.Ordinal), "Completion script lists options without placeholders");
+}
+
 // CSV
 var csv = CsvHolidaySource.Parse("﻿date,name\r\n2026-01-01,元日\r\n# comment\r\n\r\n2026/2/11,\"建国記念の日, 祝\"\r\n");
 Check(csv.Count == 2, "CSV skips header, comment and blank lines");

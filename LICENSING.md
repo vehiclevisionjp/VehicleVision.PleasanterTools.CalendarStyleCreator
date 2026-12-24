@@ -102,6 +102,9 @@ AGPL の義務（ソースコード開示・コピーレフト）を負わずに
 実行に必要な NuGet の外部パッケージは、当社の共通部品 DotNetClient（LGPL／AGPL／商用の 3 層）だけで、ほかは .NET のクラスライブラリです
 （開発用の npm パッケージは配布物に含みません）。DotNetClient は Pleasanter の Web API クライアントとして利用します（下の例外の節）。
 `bash scripts/notice-check.sh` が、`NOTICE` と実際の依存の食い違いを検査します。
+
+当社の共通部品 Core のうち、Core.Cli・Core.Contracts（`VehicleVision.PleasanterTools.Core.*`）を依存に含みます。
+Core.Cli は CLI の共通部品、Core.Contracts は共通の名前と値です（下の例外の節）。
 <!-- license:end deps-note -->
 
 これは意図的な制約です。**コピーレフト系（GPL / AGPL / SSPL 等）の依存が 1 つでも入ると、
@@ -110,7 +113,19 @@ AGPL の義務（ソースコード開示・コピーレフト）を負わずに
 <!-- license:begin sni=off -->
 <!-- license:end sni -->
 
-<!-- license:begin core=off -->
+<!-- license:begin core=on -->
+### 例外: 当社の共通部品 Core（AGPL／商用のデュアルライセンス）
+
+本ソフトウェアは、当社の共通部品 Core（`VehicleVision.PleasanterTools.Core.*` の NuGet パッケージ）を利用します。
+Core は寛容ライセンスではなく、**AGPL-3.0-or-later と商用ライセンスのデュアルライセンス**で提供されます。
+著作権者は本ソフトウェアと同じ、当社です。
+
+- **A（AGPL）を選ぶ場合**: Core も AGPL で利用します
+- **B（商用）を選ぶ場合**: 本ソフトウェアの商用ライセンスは、本ソフトウェアに組み込まれた Core を含みます。
+  Core を単体で利用する場合と、VehicleVision.PleasanterTools 以外へ組み込む場合は、個別に契約します
+
+Core の条件は、次を参照してください。
+[Core の LICENSING.md](https://github.com/vehiclevisionjp/VehicleVision.PleasanterTools.Core/blob/develop/LICENSING.md)
 <!-- license:end core -->
 
 <!-- license:begin dotnetclient=on -->
