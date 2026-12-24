@@ -8,10 +8,20 @@ public static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+        if (CommonSyntax.IsCompletion(args))
+        {
+            return await CommonSyntax.RunCompletionAsync(args, Console.Out, Console.Error);
+        }
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
         try
         {
+            args = CommonSyntax.Normalize(args);
+            if (args is ["--version"])
+            {
+                RuntimeLog.WriteLine($"VehicleVision.PleasanterTools.CalendarStyleCreator {typeof(Program).Assembly.GetName().Version!.ToString(3)}");
+                return 0;
+            }
             var options = Options.Parse(args);
             if (options.Action == "help")
             {
@@ -20,6 +30,8 @@ public static class Program
                     Usage: CalendarStyleCreator <action> [options]
                       generate                    Write ExtendedStyles/<name>.css (all sites) to /output, or under /p, or beside this tool
                       register                    Register the extended style through the Extensions API; requires /url
+                      completion <shell>          Write a completion script (powershell, bash or zsh)
+                    Options can also be written as --name or -name, with name=value or name:value. --version shows the version.
                     Fixed settings: App_Data/Parameters/Holidays.json, Style.json, Placement.json beside this tool (see README). Command-line options override them.
                     /parameters <folder>        Use another Parameters folder
                     Options (same style as Implem.CodeDefiner: start with /, a value follows):
