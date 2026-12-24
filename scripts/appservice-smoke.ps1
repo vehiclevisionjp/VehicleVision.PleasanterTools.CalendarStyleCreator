@@ -71,7 +71,8 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $styles 'Smoke_core.css')) -or -not (Test-Path -LiteralPath (Join-Path $styles 'Smoke_2026.css'))) { throw 'Parameter files were not applied.' }
         $script:count++
         Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/output',$styles,'/site-id','100') -ExpectedExit 2 -ExpectedText 'applies to all sites'
-        Invoke-Checked -Arguments @('generate','-output',$styles,'/csv',$csv) -ExpectedExit 2 -ExpectedText 'Options start with /'
+        Invoke-Checked -Arguments @('generate','-output',$styles,'/csv',$csv,'/calendar-id','none','/from','2026','/to','2027') -ExpectedText 'Done. 7 holiday'
+        Invoke-Checked -Arguments @('generate','-bogus',$styles,'/csv',$csv) -ExpectedExit 2 -ExpectedText 'Options start with /'
         # /output も /p も省略: 隣の Implem.Pleasanter を既定の出力先にする（配布 ZIP の標準の配置）。
         Remove-Item -LiteralPath (Join-Path $styles 'vvcsc_2026.css')
         Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/from','2026','/to','2026') -ExpectedText 'Done. 7 holiday'
