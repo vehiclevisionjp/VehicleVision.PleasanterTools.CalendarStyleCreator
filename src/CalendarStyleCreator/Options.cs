@@ -1,4 +1,6 @@
 using System.Globalization;
+using VehicleVision.PleasanterTools.Core.Cli;
+using VehicleVision.PleasanterTools.Core.Contracts;
 
 namespace VehicleVision.PleasanterTools.CalendarStyleCreator;
 
@@ -8,16 +10,15 @@ public sealed record Options(string Action, IReadOnlyList<string> CsvPaths, IRea
     public const string DefaultPrefix = "vvcsc_";
     // 認証付き iCal の既定の環境変数（認証の参照を持たない /ical-url 全体に適用）。Bearer と Basic はどちらか一方。
     // 資格情報はコマンドラインにもパラメーターファイルにも置かず環境変数から読む（履歴・プロセス一覧・ファイルへの露出を避ける）。
-    public const string IcalBearerTokenVariable = "CALENDARSTYLE_ICAL_BEARER_TOKEN";
-    public const string IcalBasicUserVariable = "CALENDARSTYLE_ICAL_BASIC_USER";
-    public const string IcalBasicPasswordVariable = "CALENDARSTYLE_ICAL_BASIC_PASSWORD";
-    public const string PleasanterApiKeyVariable = "CALENDARSTYLE_PLEASANTER_API_KEY";
+    public const string IcalBearerTokenVariable = "CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN";
+    public const string IcalBasicUserVariable = "CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER";
+    public const string IcalBasicPasswordVariable = "CALENDAR_STYLE_CREATOR_ICAL_BASIC_PASSWORD";
 
-    /// <summary>環境変数の名前。DotNetClient の <c>PleasanterOptions.FromEnvironment()</c> と同じ名前にそろえている。</summary>
-    public const string AllowInsecureHttpVariable = "PLEASANTER_ALLOW_INSECURE_HTTP";
+    /// <summary>製品群で共通の環境変数の名前（Core.Contracts。DotNetClient と同じ）。</summary>
+    public const string AllowInsecureHttpVariable = PleasanterEnvironmentNames.AllowInsecureHttp;
 
     /// <summary>
-    /// 平文 http の許可の既定値。環境変数 <c>PLEASANTER_ALLOW_INSECURE_HTTP</c> が <c>true</c>（大文字小文字は問わない）のときだけ有効。
+    /// 平文 http の許可の既定値。環境変数 <c>VVPT_PLEASANTER_ALLOW_INSECURE_HTTP</c> が <c>true</c>（大文字小文字は問わない）のときだけ有効。
     /// 本ツールは DotNetClient の接続設定を自前で組むので、DotNetClient 側の環境変数の読み取り（<c>FromEnvironment()</c>）は届かない。そのため、ここで読む。
     /// </summary>
     public static bool DefaultAllowInsecureHttp => ParseAllowInsecureHttp(Environment.GetEnvironmentVariable(AllowInsecureHttpVariable));
@@ -28,52 +29,25 @@ public sealed record Options(string Action, IReadOnlyList<string> CsvPaths, IRea
 
     /// <summary>
     /// ループバック以外の <c>http</c> の Pleasanter も許す。<b>検証用の環境だけで有効にすること。</b>有効にすると、API キーを含むリクエストの本文が<b>平文</b>で流れる。
-    /// 既定は、環境変数 <c>PLEASANTER_ALLOW_INSECURE_HTTP</c> が <c>true</c> のときだけ有効（<see cref="DefaultAllowInsecureHttp"/>）。
+    /// 既定は、環境変数 <c>VVPT_PLEASANTER_ALLOW_INSECURE_HTTP</c> が <c>true</c> のときだけ有効（<see cref="DefaultAllowInsecureHttp"/>）。
     /// コマンドライン・パラメーターファイルからは設定できない（誤って常用されないよう、環境変数だけ）。
     /// 資格情報・クエリ・フラグメント・http／https 以外のスキームは、有効にしても拒否される。
     /// </summary>
     public bool AllowInsecureHttp { get; init; } = DefaultAllowInsecureHttp;
 
-    private static readonly string[] ValueOptions = ["parameters", "p", "csv", "calendar-id", "ical-url", "from", "to", "prefix", "first-day-of-week", "site-id", "tenant-id", "output", "url", "holiday-bg", "saturday-bg", "holiday-text", "saturday-text", "weekday-bg", "weekday-text"];
-    private static readonly string[] FlagOptions = ["prune"];
-    private static readonly string[] PathOptions = ["parameters", "p", "csv", "output"];
-
-    /// <summary>優先順位は コマンドライン &gt; パラメーターファイル（App_Data/Parameters、/parameters で変更）&gt; 既定値。</summary>
+    /// <summary>引数を解析して組み立てる。引数の誤りは <see cref="UserError"/>。</summary>
     public static Options Parse(string[] args)
     {
-        if (args.Length == 0 || args[0] is "help" or "/?")
-        {
-            return new("help", [], [], [], null, null, DefaultPrefix, false, CssGenerator.DefaultFirstDayOfWeek, [], null, null, null, new());
-        }
+        var parsed = CommandLineParser.Parse(CalendarStyleCli.Tool, args, _ => null);
+        return parsed.Outcome == ParseOutcome.Run && parsed.CommandName is "generate" or "register"
+            ? From(parsed.CommandName, parsed.Options)
+            : throw new UserError(parsed.Text ?? "Unknown command.");
+    }
 
-        var action = args[0];
-        if (action is not ("generate" or "register"))
-        {
-            throw new UserError("Unknown action. Use generate or register.");
-        }
-
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        var flags = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 1; i < args.Length; i++)
-        {
-            if (args[i].Length < 2 || args[i][0] != '/')
-            {
-                throw new UserError("Options start with /. Use help for usage.");
-            }
-
-            var name = args[i][1..];
-            if (FlagOptions.Contains(name)) { if (!flags.Add(name)) { throw new UserError("Duplicate option."); } continue; }
-            if (!ValueOptions.Contains(name))
-            {
-                throw new UserError("Unknown option. Use help for usage.");
-            }
-            // 値は次の引数。パス（config / csv / output）は / で始まる値（Linux の絶対パス）も許す。
-            if (++i >= args.Length || (!PathOptions.Contains(name) && args[i].StartsWith('/')) || !values.TryAdd(name, args[i]))
-            {
-                throw new UserError("Missing or duplicate option value.");
-            }
-        }
-        string? V(string key) => values.GetValueOrDefault(key);
+    /// <summary>優先順位は コマンドライン &gt; パラメーターファイル（App_Data/Parameters、/parameters で変更）&gt; 既定値。</summary>
+    public static Options From(string action, ParsedOptions parsed)
+    {
+        string? V(string key) => parsed.Value(key);
         // パラメーターは Pleasanter 本体と同じく App_Data/Parameters に置く（このツールのフォルダ内が既定、/parameters で変更）。
         var config = ParameterFiles.Load(V("parameters") ?? ParameterFiles.DefaultFolder());
         int? Year(string key, int? fromConfig)
@@ -128,8 +102,8 @@ public sealed record Options(string Action, IReadOnlyList<string> CsvPaths, IRea
             tenant = t;
         }
         tenant ??= config.TenantId;
-        var output = V("output") ?? config.Output ?? (action == "generate" ? FindExtendedStylesFolder(V("p") ?? config.PleasanterPath) : null);
-        var options = new Options(action, csv, calendars, icalUrls, Year("from", config.From), Year("to", config.To), ValidatePrefix(V("prefix") ?? config.Prefix ?? DefaultPrefix), flags.Contains("prune") || config.Prune == true, firstDay, sites, tenant, output, V("url") ?? config.PleasanterUrl, theme);
+        var output = V("output") ?? config.Output ?? (action == "generate" ? FindExtendedStylesFolder(V("pleasanter-path") ?? config.PleasanterPath) : null);
+        var options = new Options(action, csv, calendars, icalUrls, Year("from", config.From), Year("to", config.To), ValidatePrefix(V("prefix") ?? config.Prefix ?? DefaultPrefix), parsed.Flag("prune") || config.Prune == true, firstDay, sites, tenant, output, V("url") ?? config.PleasanterUrl, theme);
         if (options.CsvPaths.Count == 0 && options.CalendarIds.Count == 0 && options.IcalUrls.Count == 0)
         {
             throw new UserError("Specify /calendar-id, /ical-url, /csv or the Holidays parameters.");

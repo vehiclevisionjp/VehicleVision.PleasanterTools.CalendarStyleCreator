@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <!-- CLI の契約テスト（当社の共通部品 Core。テストだけで使い、配布物には含まない） -->
+    <PackageReference Include="VehicleVision.PleasanterTools.Core.Cli.Testing" Version="0.9.0" />
+  </ItemGroup>
   <ItemGroup><ProjectReference Include="../../src/CalendarStyleCreator/CalendarStyleCreator.csproj" /></ItemGroup>
 </Project>

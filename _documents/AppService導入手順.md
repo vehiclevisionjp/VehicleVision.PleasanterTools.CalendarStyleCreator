@@ -39,12 +39,12 @@ dotnet /home/site/wwwroot/CalendarStyleCreator/VehicleVision.PleasanterTools.Cal
 ファイルを置けない環境や、再配置で消える運用では、Extensions API で拡張スタイルをデータベースへ登録します。
 
 ```bat
-set CALENDARSTYLE_PLEASANTER_API_KEY=（ユーザーの API キー）
+set VVPT_PLEASANTER_API_KEY=（ユーザーの API キー）
 dotnet "%HOME%\site\wwwroot\CalendarStyleCreator\VehicleVision.PleasanterTools.CalendarStyleCreator.dll" register /url https://pleasanter.example.com
 ```
 
 - テナント管理で拡張機能 API（`AllowExtensionsApi`）を有効にします。
-- API キーは、拡張機能を管理できるユーザー（テナント管理者など）のものを使います。App Service のアプリ設定に `CALENDARSTYLE_PLEASANTER_API_KEY` として登録し、コマンドラインには書かないでください。
+- API キーは、拡張機能を管理できるユーザー（テナント管理者など）のものを使います。App Service のアプリ設定に `VVPT_PLEASANTER_API_KEY` として登録し、コマンドラインには書かないでください。
 - `/site-id` で適用サイトを限定できます。登録後はアプリの再起動が必要です。
 - 同名の拡張スタイルがあれば更新し、なければ作成します。内容が同じなら何もしません。
 - URL は `https` だけ使えます（`http` は `localhost`・`127.0.0.1`・`[::1]` のループバックだけ）。社内の平文 http の接続先は使えないので、https にしてください。資格情報・クエリ・フラグメントを含む URL も使えません。
@@ -71,8 +71,11 @@ wwwroot/CalendarStyleCreator/
 
 | 名前 | 用途 |
 | --- | --- |
-| `CALENDARSTYLE_PLEASANTER_API_KEY` | `register` で使う Pleasanter の API キー |
-| `CALENDARSTYLE_ICAL_BEARER_TOKEN` | 認証付き iCal の Bearer トークン（パラメーターで環境変数名を指定しない URL に使う） |
-| `CALENDARSTYLE_ICAL_BASIC_USER` / `CALENDARSTYLE_ICAL_BASIC_PASSWORD` | 同じく Basic 認証 |
+| `VVPT_PLEASANTER_API_KEY` | `register` で使う Pleasanter の API キー |
+| `VVPT_PLEASANTER_API_KEY_FILE` | API キーを書いたファイルのパス（`VVPT_PLEASANTER_API_KEY` の代わり。両方は指定できません） |
+| `CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN` | 認証付き iCal の Bearer トークン（パラメーターで環境変数名を指定しない URL に使う） |
+| `CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER` / `CALENDAR_STYLE_CREATOR_ICAL_BASIC_PASSWORD` | 同じく Basic 認証 |
+
+旧名（`CALENDARSTYLE_*`）の環境変数は読みません。以前の版から更新するときは、[README の移行の表](../README.md#以前の版からの移行)のとおりにアプリ設定を書き換えてください。終了コードと出力先も変わるため、WebJob などで判定している場合は合わせて見直してください。
 
 Google カレンダー（公開）への通信が必要です。ファイアウォールで外向きの通信を制限している場合は `calendar.google.com` への https を許可してください。CSV だけを使う場合（`/calendar-id none`）は外部通信は不要です。

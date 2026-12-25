@@ -58,12 +58,12 @@ public sealed record IcalAuth(string? BearerToken = null, string? BasicUser = nu
 
 /// <summary>
 /// URL で指定した iCal（.ics）から休日を取得する。終日予定の DTSTART を日付として使い、RFC 5545 の折り返し行は連結する。
-/// https のみ許可（資格情報の平文送信を避ける。ループバックの検証用だけ http 可。環境変数 PLEASANTER_ALLOW_INSECURE_HTTP=true のときだけ、他の http も可）。認証を付ける場合はリダイレクトを追従せず、別ホストへ資格情報を送らない。
+/// https のみ許可（資格情報の平文送信を避ける。ループバックの検証用だけ http 可。環境変数 VVPT_PLEASANTER_ALLOW_INSECURE_HTTP=true のときだけ、他の http も可）。認証を付ける場合はリダイレクトを追従せず、別ホストへ資格情報を送らない。
 /// URL 自体が秘密（Google の非公開 iCal アドレスなど）の場合があるため、URL はメッセージに出さない。
 /// </summary>
-public sealed class IcalHolidaySource(string url, IcalAuth? auth, int fromYear, int toYear, HttpClient? client = null, bool? allowInsecureHttp = null) : IHolidaySource
+public sealed class IcalHolidaySource(string url, IcalAuth? auth, int fromYear, int toYear, HttpClient? client = null, bool? allowInsecureHttp = null, RuntimeLog? log = null) : IHolidaySource
 {
-    /// <param name="allowInsecureHttp">true ならループバック以外の http も通す（検証用）。<c>null</c> は既定（環境変数 <c>PLEASANTER_ALLOW_INSECURE_HTTP=true</c> のときだけ true）。</param>
+    /// <param name="allowInsecureHttp">true ならループバック以外の http も通す（検証用）。<c>null</c> は既定（環境変数 <c>VVPT_PLEASANTER_ALLOW_INSECURE_HTTP=true</c> のときだけ true）。</param>
     public static void ValidateUrl(string url, bool? allowInsecureHttp = null)
     {
         // https のみ。ループバック（検証用の手元のサーバー）だけ http を許可する。許可（Pleasanter への接続と同じ環境変数）があれば、他の http も許可する。
@@ -85,6 +85,8 @@ public sealed class IcalHolidaySource(string url, IcalAuth? auth, int fromYear, 
         HttpResponseMessage response;
         try { response = await (client ?? owned!).SendAsync(request, cancel); }
         catch (HttpRequestException) { throw new UserError("Could not connect to the iCal URL."); }
+        // 取り消し（Ctrl+C）でない打ち切りは、時間切れ。想定外の例外にせず、原因を伝える
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new UserError("The iCal URL timed out."); }
         using (response)
         {
             if ((int)response.StatusCode is >= 300 and < 400 && header != null)
@@ -102,14 +104,15 @@ public sealed class IcalHolidaySource(string url, IcalAuth? auth, int fromYear, 
                 throw new UserError($"The iCal URL returned HTTP {(int)response.StatusCode}.");
             }
 
-            return Parse(await response.Content.ReadAsStringAsync(cancel), fromYear, toYear);
+            return Parse(await response.Content.ReadAsStringAsync(cancel), fromYear, toYear, log);
         }
     }
 
     private sealed record IcalEvent(string Uid, DateOnly First, bool Timed, string Name, int Days, string RRule, List<DateOnly> ExDates, DateOnly? RecurrenceId, bool Cancelled);
 
-    public static IReadOnlyList<Holiday> Parse(string ics, int fromYear, int toYear)
+    public static IReadOnlyList<Holiday> Parse(string ics, int fromYear, int toYear, RuntimeLog? log = null)
     {
+        log ??= RuntimeLog.ForConsole();
         var unfolded = Regex.Replace(ics, @"\r?\n[ \t]", "");
         var events = new List<IcalEvent>();
         foreach (Match block in Regex.Matches(unfolded, @"BEGIN:VEVENT\r?\n(.*?)END:VEVENT", RegexOptions.Singleline))
@@ -129,7 +132,7 @@ public sealed class IcalHolidaySource(string url, IcalAuth? auth, int fromYear, 
             var days = start.Groups[4].Success ? 1 : SpanDays(Property(body, "DTEND"), Property(body, "DURATION"), first);
             if (days > MaxSpanDays)
             {
-                RuntimeLog.WriteLine($"WARNING: An iCal event \"{name}\" spans {days} days; only the first {MaxSpanDays} days are used.");
+                log.Warn("IcalSpanTruncated", $"An iCal event \"{name}\" spans {days} days; only the first {MaxSpanDays} days are used.");
                 days = MaxSpanDays;
             }
 
@@ -174,12 +177,12 @@ public sealed class IcalHolidaySource(string url, IcalAuth? auth, int fromYear, 
                     starts = rule!.Expand(e.First, windowEnd, out var truncated);
                     if (truncated)
                     {
-                        RuntimeLog.WriteLine($"WARNING: An iCal recurring event \"{e.Name}\" has more than {IcalRecurrence.MaxOccurrences} occurrences; the rest are ignored.");
+                        log.Warn("IcalRecurrenceTruncated", $"An iCal recurring event \"{e.Name}\" has more than {IcalRecurrence.MaxOccurrences} occurrences; the rest are ignored.");
                     }
                 }
                 else
                 {
-                    RuntimeLog.WriteLine($"WARNING: An iCal recurring event \"{e.Name}\" is used only once ({reason}).");
+                    log.Warn("IcalRecurrenceUnsupported", $"An iCal recurring event \"{e.Name}\" is used only once ({reason}).");
                 }
             }
 

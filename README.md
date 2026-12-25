@@ -49,23 +49,42 @@ dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll generate /p "C:\we
 
 | 環境変数 | 内容 |
 | --- | --- |
-| `CALENDARSTYLE_ICAL_BEARER_TOKEN` | Bearer トークン |
-| `CALENDARSTYLE_ICAL_BASIC_USER` / `CALENDARSTYLE_ICAL_BASIC_PASSWORD` | Basic 認証（Bearer とは同時に指定できません） |
+| `CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN` | Bearer トークン |
+| `CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER` / `CALENDAR_STYLE_CREATOR_ICAL_BASIC_PASSWORD` | Basic 認証（Bearer とは同時に指定できません） |
 
 ```powershell
-$env:CALENDARSTYLE_ICAL_BEARER_TOKEN = "..."
+$env:CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN = "..."
 dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll generate /ical-url "https://example.com/holidays.ics" /output ...
 ```
 
 https のみ使えます（`http` は `localhost`・`127.0.0.1`・`[::1]` のループバックだけ）。認証付きの場合はリダイレクトを追従せず、資格情報を別のホストへ送りません。Google の「非公開 iCal 形式のアドレス」のように URL 自体が秘密の場合も `/ical-url` で指定できます（URL はメッセージに出しません）。
 
-社内の検証環境などで、ループバック以外の `http` の iCal を取得したい場合だけ、Pleasanter への接続と同じ環境変数 `PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください（[平文の `http`](#api-登録)と共通）。**認証を付けた場合、Bearer トークンやパスワードが暗号化されずに流れます。本番では使わないでください。** 許可しても `http`・`https` 以外のスキーム（`file`・`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
+社内の検証環境などで、ループバック以外の `http` の iCal を取得したい場合だけ、Pleasanter への接続と同じ環境変数 `VVPT_PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください（[平文の `http`](#api-登録)と共通）。**認証を付けた場合、Bearer トークンやパスワードが暗号化されずに流れます。本番では使わないでください。** 許可しても `http`・`https` 以外のスキーム（`file`・`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
 
 ### 引数の書式とシェル補完
 
 オプションはこれまでの `/名前 値` のほか `--名前`・`-名前` でも指定でき、値は `名前 値`・`名前=値`・`名前:値` のいずれでも渡せます。版は `--version` で確認できます。
 大文字小文字は区別しません（値は区別する場合があります）。`-?`・`/?` でもヘルプを表示します。
-これまでの書式は、そのまま使えます。
+これまでの書式は、そのまま使えます。`/p` の長い名前は `--pleasanter-path` です。
+
+### 出力と終了コード
+
+結果は標準出力、進行・警告（`[WARN]`）・エラー（`[ERROR]`）は標準エラー出力へ出します。成功すると、最後に `[OK] Done. N holiday(s).` を出します。
+
+| 終了コード | 意味 |
+| --- | --- |
+| `0` | 成功 |
+| `1` | 想定外のエラー（詳細は出しません） |
+| `2` | 引数・設定の誤り、取得元や Pleasanter への接続の失敗など |
+| `130` | 中断（Ctrl+C。1 回目は安全に止め、2 回目はすぐ終了） |
+
+`--json` を付けると、標準出力には結果の JSON を 1 行だけ出します。
+
+```json
+{"command":"generate","ok":true,"exitCode":0,"errors":[],"warnings":[],"holidayCount":7,"styles":["vvcsc_core","vvcsc_2026","vvcsc_2027"],"deletedStyles":[]}
+```
+
+`holidayCount` は休日の日数、`styles` は生成したスタイルの名前、`deletedStyles` は `/prune` で削除したスタイルの名前です。失敗したときは `ok` が `false` で、`errors` に `code`（`Usage`・`Failed`・`Interrupted`・`UnexpectedError`）と `message` が入ります。
 
 シェル補完のスクリプトは `completion` で出力します。
 
@@ -116,18 +135,20 @@ iCal の繰り返し予定（`RRULE`）は、`FREQ`（YEARLY・MONTHLY・WEEKLY�
 ## API 登録
 
 ```powershell
-$env:CALENDARSTYLE_PLEASANTER_API_KEY = "..."
+$env:VVPT_PLEASANTER_API_KEY = "..."
 dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll register /url https://pleasanter.example.com
 ```
+
+API キーは、ファイルに置いて `VVPT_PLEASANTER_API_KEY_FILE` にそのパスを指定することもできます（前後の空白と改行は除きます）。2 つを同時に設定するとエラーになります。
 
 テナントの拡張機能 API（`AllowExtensionsApi`）を有効にし、拡張機能を管理できるユーザーの API キーを使います。同名の拡張スタイルがあれば更新し、内容が同じなら何もしません。
 
 - **テナント**: 拡張は API キーの持ち主のテナントに登録されます。別のテナントにする場合は `/tenant-id` を指定します。登録した拡張スタイルは、テナントに関係なく Pleasanter 全体に適用されます（本体は全テナントの拡張を起動時に読み込みます）。
 - **URL**: API キーが本文に載るため、`https` の URL だけ使えます（`http` は `localhost`・`127.0.0.1`・`[::1]` のループバックだけ）。URL に資格情報（`user:pass@`）・クエリ（`?`）・フラグメント（`#`）は含められません。リダイレクトは辿りません。
-- **平文の `http`（検証用だけ）**: ループバック以外の `http`（例: `http://pleasanter.local`）は、既定では拒否します。社内の検証環境などで、どうしても `http` の Pleasanter へ登録する場合だけ、環境変数 `PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください。**API キーを含むリクエストの本文が暗号化されずに流れます。本番では使わないでください。** 許可しても、資格情報・クエリ・フラグメント、`http`・`https` 以外のスキーム（`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
+- **平文の `http`（検証用だけ）**: ループバック以外の `http`（例: `http://pleasanter.local`）は、既定では拒否します。社内の検証環境などで、どうしても `http` の Pleasanter へ登録する場合だけ、環境変数 `VVPT_PLEASANTER_ALLOW_INSECURE_HTTP=true` を設定してください。**API キーを含むリクエストの本文が暗号化されずに流れます。本番では使わないでください。** 許可しても、資格情報・クエリ・フラグメント、`http`・`https` 以外のスキーム（`ftp` など）は拒否します。許可はこの環境変数だけで、コマンドライン・パラメーターファイルからは指定できません。
 
 ```powershell
-$env:PLEASANTER_ALLOW_INSECURE_HTTP = "true"   # 検証用だけ
+$env:VVPT_PLEASANTER_ALLOW_INSECURE_HTTP = "true"   # 検証用だけ
 dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll register /url http://pleasanter.local
 ```
 
@@ -161,6 +182,25 @@ dotnet VehicleVision.PleasanterTools.CalendarStyleCreator.dll register /url http
 標準カレンダーの土日は、列の位置（`FirstDayOfWeek` からの並び）で指定するため、Pleasanter 側の週の開始曜日と同じ値にしてください。既定は月曜（1）で、Pleasanter の既定と同じです。
 
 App Service への配置は [App Service への配置](_documents/AppService導入手順.md) を参照してください。
+
+## 以前の版からの移行
+
+次の版から、環境変数の名前と出力の扱いが変わります（破壊的変更）。**旧名は読みません**（設定されていても未設定と同じで、旧名についての専用の案内は出ません）。App Service の構成・タスクスケジューラ・スクリプト・CI の秘密を書き換えてから、版を更新してください。
+
+| 旧名 | 新名 |
+| --- | --- |
+| `CALENDARSTYLE_PLEASANTER_API_KEY` | `VVPT_PLEASANTER_API_KEY`（製品群で共通の名前へ統合） |
+| `CALENDARSTYLE_ICAL_BEARER_TOKEN` | `CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN` |
+| `CALENDARSTYLE_ICAL_BASIC_USER` | `CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER` |
+| `CALENDARSTYLE_ICAL_BASIC_PASSWORD` | `CALENDAR_STYLE_CREATOR_ICAL_BASIC_PASSWORD` |
+| `PLEASANTER_ALLOW_INSECURE_HTTP` | `VVPT_PLEASANTER_ALLOW_INSECURE_HTTP` |
+
+パラメーターの `BearerTokenEnv` などで指定した、利用者が名前を決める環境変数は変わりません。
+
+- 進行の行（`Wrote ...` など）と警告は、標準エラー出力へ移りました。`WARNING:` は `[WARN]`、`ERROR:` は `[ERROR]`、`Done.` は `[OK] Done.` になります。
+- 出力は ASCII だけです。パスや予定の名前に含まれる ASCII 以外の文字は `?` になります。
+- 想定外のエラーの終了コードは `1` になります。
+- 引数なしの実行は、短い使い方を標準エラー出力へ出して終了コード `2` になります（`help`・`--help` は `0`）。
 
 ## 貢献・ライセンス
 
