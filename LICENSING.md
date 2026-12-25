@@ -105,6 +105,7 @@ AGPL の義務（ソースコード開示・コピーレフト）を負わずに
 
 当社の共通部品 Core のうち、Core.Cli・Core.Contracts（`VehicleVision.PleasanterTools.Core.*`）を依存に含みます。
 Core.Cli は CLI の共通部品、Core.Contracts は共通の名前と値です（下の例外の節）。
+テストでは Core.Cli.Testing（と、その依存の xunit。Apache-2.0）も使います（配布物には含みません）。
 <!-- license:end deps-note -->
 
 これは意図的な制約です。**コピーレフト系（GPL / AGPL / SSPL 等）の依存が 1 つでも入ると、

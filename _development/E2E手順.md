@@ -58,10 +58,10 @@
 
    ```powershell
    node ../../_development/e2e/extensions-api.mjs
-   $env:CALENDARSTYLE_PLEASANTER_API_KEY = (Get-Content e2e-apikey.txt -Raw).Trim()
+   $env:VVPT_PLEASANTER_API_KEY = (Get-Content e2e-apikey.txt -Raw).Trim()
    cd ../..
    dotnet src/CalendarStyleCreator/bin/Release/net10.0/VehicleVision.PleasanterTools.CalendarStyleCreator.dll register /url http://127.0.0.1:58801 /csv temp/e2e/extra.csv
-   Remove-Item Env:CALENDARSTYLE_PLEASANTER_API_KEY
+   Remove-Item Env:VVPT_PLEASANTER_API_KEY
    pwsh _development/e2e/prepare.ps1 -FirstDayOfWeek 1   # -StyleCss を付けないのでファイルの .css は空になる
    ```
 

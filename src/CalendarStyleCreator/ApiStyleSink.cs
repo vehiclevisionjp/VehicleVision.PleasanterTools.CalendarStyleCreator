@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using VehicleVision.PleasanterTools.Core.Contracts;
 using VehicleVision.PleasanterTools.DotNetClient;
 
 namespace VehicleVision.PleasanterTools.CalendarStyleCreator;
@@ -9,15 +10,19 @@ namespace VehicleVision.PleasanterTools.CalendarStyleCreator;
 /// Pleasanter の Extensions API（/api/extensions/get・create・{id}/update）へ拡張スタイルとして登録する（API 登録方式）。
 /// 同名の拡張スタイルがあれば更新し、なければ作成する（重複作成しない）。内容が同じなら何もしない。
 /// 必要な条件（本体 ExtensionsController.cs で確認）: テナントの AllowExtensionsApi、テナント管理者などの権限、ユーザーの API キー。
-/// Web API の呼び出しは DotNetClient（NuGet）で行う（PleasanterGateway。API キーは本文の ApiKey で送る）。URL は DotNetClient の検査に揃え、https のみ（http はループバックだけ。環境変数 PLEASANTER_ALLOW_INSECURE_HTTP=true のときだけ他の http も可）、資格情報・クエリ・フラグメントは不可。リダイレクトは辿らない。API キーはメッセージに出さない。
+/// Web API の呼び出しは DotNetClient（NuGet）で行う（PleasanterGateway。API キーは本文の ApiKey で送る）。URL は DotNetClient の検査に揃え、https のみ（http はループバックだけ。環境変数 VVPT_PLEASANTER_ALLOW_INSECURE_HTTP=true のときだけ他の http も可）、資格情報・クエリ・フラグメントは不可。リダイレクトは辿らない。API キーはメッセージに出さない。
 /// テナント: 既定は API キーの持ち主のテナント。TenantId を指定すると本文の TenantId で送る（本体 ExtensionModel.SetByApi）。登録した拡張スタイルは、テナントに関係なく本体全体に適用される（ExtensionInitializer は全テナントの拡張を読む）。
 /// 一式（共通部 + 年ごと）を 1 回の一覧取得で突き合わせ、接頭辞で始まる管理対象のうち一式に含まれないものは Prune のときだけ削除する。
 /// </summary>
-public sealed class ApiStyleSink(string baseUrl, string apiKey, int? tenantId = null, HttpClient? client = null, bool? allowInsecureHttp = null) : IStyleSink
+public sealed class ApiStyleSink(string baseUrl, string apiKey, int? tenantId = null, HttpClient? client = null, bool? allowInsecureHttp = null, RuntimeLog? log = null) : IStyleSink
 {
     private const string ExtensionType = "Style";
+    private readonly RuntimeLog log = log ?? RuntimeLog.ForConsole();
 
-    /// <param name="allowInsecureHttp">true ならループバック以外の http も通す。<c>null</c> は既定（環境変数 <c>PLEASANTER_ALLOW_INSECURE_HTTP=true</c> のときだけ true）。</param>
+    /// <summary>API キーが無いときの案内。</summary>
+    public const string MissingApiKeyMessage = $"Set {PleasanterEnvironmentNames.ApiKey} or {PleasanterEnvironmentNames.ApiKeyFile}.";
+
+    /// <param name="allowInsecureHttp">true ならループバック以外の http も通す。<c>null</c> は既定（環境変数 <c>VVPT_PLEASANTER_ALLOW_INSECURE_HTTP=true</c> のときだけ true）。</param>
     public static void ValidateBaseUrl(string url, bool? allowInsecureHttp = null)
     {
         // DotNetClient の説明文は日本語のため、コンソールが英語固定の本ツールでは使わず、同じ規則を英語で伝える。
@@ -36,7 +41,7 @@ public sealed class ApiStyleSink(string baseUrl, string apiKey, int? tenantId = 
         // 空・空白だけの API キーは、DotNetClient 0.6.0 から通信の前の ArgumentException（日本語の文言）になる。未設定と同じ扱いで止める。
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            throw new UserError($"Set {Options.PleasanterApiKeyVariable}.");
+            throw new UserError(MissingApiKeyMessage);
         }
 
         using var gateway = new PleasanterGateway(baseUrl, apiKey, client, allowInsecureHttp);
@@ -53,29 +58,29 @@ public sealed class ApiStyleSink(string baseUrl, string apiKey, int? tenantId = 
             if (matches.Count == 0)
             {
                 await PostAsync(gateway, "api/extensions/create", body, cancel);
-                RuntimeLog.WriteLine($"Created extended style '{style.Name}'.");
+                log.Progress($"Created extended style '{style.Name}'.");
             }
             else if (matches[0].Body == style.Css && matches[0].SettingsEqual(body["ExtensionSettings"]!))
             {
-                RuntimeLog.WriteLine($"Extended style '{style.Name}' is unchanged.");
+                log.Progress($"Extended style '{style.Name}' is unchanged.");
             }
             else
             {
                 await PostAsync(gateway, $"api/extensions/{matches[0].Id}/update", body, cancel);
-                RuntimeLog.WriteLine($"Updated extended style '{style.Name}' (ExtensionId {matches[0].Id}).");
+                log.Progress($"Updated extended style '{style.Name}' (ExtensionId {matches[0].Id}).");
             }
         }
         foreach (var name in set.Obsolete(existing.Select(e => e.Name)))
         {
             if (!set.Prune)
             {
-                RuntimeLog.WriteLine($"WARNING: Obsolete extended style '{name}' remains. Use /prune to delete styles that start with the prefix and are no longer generated.");
+                log.Warn("ObsoleteStyle", $"Obsolete extended style '{name}' remains. Use /prune to delete styles that start with the prefix and are no longer generated.");
                 continue;
             }
             foreach (var old in existing.Where(e => e.Name == name))
             {
                 await PostAsync(gateway, $"api/extensions/{old.Id}/delete", Envelope(), cancel);
-                RuntimeLog.WriteLine($"Deleted obsolete extended style '{name}' (ExtensionId {old.Id}).");
+                log.Deleted(name, $"Deleted obsolete extended style '{name}' (ExtensionId {old.Id}).");
             }
         }
     }

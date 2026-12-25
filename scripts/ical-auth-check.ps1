@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $work = Join-Path (Get-Location) ('temp/ical-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work | Out-Null
 $container = 'calendarstyle-ical-check'
-$names = @('T_TOKEN', 'T_USER', 'T_PASS', 'CALENDARSTYLE_ICAL_BEARER_TOKEN')
+$names = @('T_TOKEN', 'T_USER', 'T_PASS', 'CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
@@ -53,7 +53,7 @@ http {
     $env:T_PASS = 'pass123'; $env:T_TOKEN = $null
     Run @('generate', '/parameters', $config) 2 'T_TOKEN is not set'
     Run @('generate', '/calendar-id', 'none', '/ical-url', "$base/bearer/team.ics", '/output', (Join-Path $work 'o1')) 2 'HTTP 401'
-    $env:CALENDARSTYLE_ICAL_BEARER_TOKEN = 'tok-123'
+    $env:CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN = 'tok-123'
     Run @('generate', '/calendar-id', 'none', '/ical-url', "$base/bearer/team.ics", '/from', '2026', '/to', '2026', '/output', (Join-Path $work 'o2')) 0 'Done\. 1 holiday'
     Run @('generate', '/calendar-id', 'none', '/ical-url', "$base/redirect/x", '/output', (Join-Path $work 'o3')) 2 'redirected'
     Write-Output "iCal authentication checks passed: $count."

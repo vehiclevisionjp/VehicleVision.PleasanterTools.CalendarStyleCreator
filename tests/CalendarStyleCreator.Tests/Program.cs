@@ -1,4 +1,6 @@
 using VehicleVision.PleasanterTools.CalendarStyleCreator;
+using VehicleVision.PleasanterTools.Core.Cli;
+using VehicleVision.PleasanterTools.Core.Cli.Testing;
 
 var passed = 0;
 void Check(bool condition, string name)
@@ -16,19 +18,25 @@ void Reject(Action action, string name)
     throw new Exception("FAIL: " + name);
 }
 
-// 共通の書式
-string Normalized(params string[] input) => string.Join(' ', CommonSyntax.Normalize(input));
-Check(Normalized("generate", "--output:out", "-P=/opt/pleasanter", "--PRUNE") == "generate /p /opt/pleasanter /output out /prune", "Common option syntax is rewritten to the existing syntax");
-Check(Normalized("generate", "/output", "out") == "generate /output out", "Existing syntax is passed through");
-Check(Normalized("generate", "--opt-p", "x") == "generate --opt-p x", "Internal placeholder names are not accepted");
-Check(Normalized("generate", "--bogus") == "generate --bogus", "Unknown options keep the existing error");
-Check(Normalized("generate", "-?") == "help" && Normalized("--help") == "help" && Normalized("--version") == "--version", "Common help and version forms");
+// 共通の書式（解析は Core.Cli。/名前 値 の既存の書式もそのまま使える）
+var legacyForm = Options.Parse(["generate", "/csv", "h.csv", "/output", "o", "/prune", "/prefix", "A_"]);
+foreach (var form in new string[][]
+{
+    ["generate", "--csv", "h.csv", "--output", "o", "--prune", "--prefix", "A_"],
+    ["GENERATE", "-csv=h.csv", "-Output:o", "--PRUNE", "/prefix:A_"],
+})
+{
+    var same = Options.Parse(form);
+    Check(same.CsvPaths.SequenceEqual(legacyForm.CsvPaths) && same.Output == legacyForm.Output && same.Prune && same.Prefix == "A_", "Common option syntax: " + string.Join(' ', form));
+}
+Reject(() => Options.Parse(["generate", "/output", "o", "--bogus"]), "Unknown option");
+Reject(() => Options.Parse(["generate", "/output", "o", "/output", "p"]), "Duplicate option");
 using (var completionOut = new StringWriter())
 using (var completionError = new StringWriter())
 {
-    var code = await CommonSyntax.RunCompletionAsync(["completion", "bash"], completionOut, completionError);
+    var code = await CliApplication.RunAsync(CalendarStyleCli.Tool, CalendarStyleCli.Handlers, ["completion", "bash"], completionOut, completionError, TextReader.Null, _ => null, default);
     Check(code == 0 && completionOut.ToString().Contains("first-day-of-week", StringComparison.Ordinal)
-        && !completionOut.ToString().Contains("opt-p", StringComparison.Ordinal), "Completion script lists options without placeholders");
+        && completionOut.ToString().Contains("pleasanter-path", StringComparison.Ordinal), "Completion script lists commands and options");
 }
 
 // CSV
@@ -112,6 +120,11 @@ Check(IcalAuth.FromEnvironment(_ => null).IsEmpty, "No auth by default");
 Check(IcalAuth.FromEnvironment(k => k == Options.IcalBearerTokenVariable ? "tok" : null).ToHeader()!.ToString() == "Bearer tok", "Bearer auth");
 Check(IcalAuth.FromEnvironment(k => k == Options.IcalBasicUserVariable ? "u" : k == Options.IcalBasicPasswordVariable ? "p" : null).ToHeader()!.Parameter == Convert.ToBase64String("u:p"u8.ToArray()), "Basic auth");
 Reject(() => IcalAuth.FromEnvironment(_ => "x"), "Bearer and Basic are exclusive");
+Check(Options.IcalBearerTokenVariable == "CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN"
+    && Options.IcalBasicUserVariable == "CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER"
+    && Options.IcalBasicPasswordVariable == "CALENDAR_STYLE_CREATOR_ICAL_BASIC_PASSWORD"
+    && Options.AllowInsecureHttpVariable == "VVPT_PLEASANTER_ALLOW_INSECURE_HTTP", "Environment variable names");
+Check(IcalAuth.FromEnvironment(k => k.StartsWith("CALENDARSTYLE_", StringComparison.Ordinal) ? "old" : null).IsEmpty, "Old environment variable names are not read");
 var named = new IcalEndpoint("https://a.example/x.ics", BearerTokenEnv: "MY_TOKEN");
 Check(IcalAuth.FromEnvironment(k => k == "MY_TOKEN" ? "t1" : null, named).BearerToken == "t1", "Per-URL Bearer from a named variable");
 Reject(() => IcalAuth.FromEnvironment(_ => null, named), "Named variable must be set");
@@ -275,7 +288,7 @@ foreach (var goodUrl in new[] { "https://pleasanter.example.com/", "https://plea
     passed++;
 }
 
-// 平文 http の許可（PLEASANTER_ALLOW_INSECURE_HTTP / AllowInsecureHttp）。許可なしの挙動は上のとおり変わらない。
+// 平文 http の許可（VVPT_PLEASANTER_ALLOW_INSECURE_HTTP / AllowInsecureHttp）。許可なしの挙動は上のとおり変わらない。
 Check(!Options.ParseAllowInsecureHttp(null) && !Options.ParseAllowInsecureHttp("") && !Options.ParseAllowInsecureHttp("1") && !Options.ParseAllowInsecureHttp("false") && !Options.ParseAllowInsecureHttp("yes"), "Insecure http is off unless the value is true");
 Check(Options.ParseAllowInsecureHttp("true") && Options.ParseAllowInsecureHttp("TRUE"), "Insecure http is on for true (case-insensitive)");
 foreach (var insecureUrl in new[] { "http://pleasanter.local", "http://192.168.0.10:8080", "http://pleasanter:8080/pleasanter", "https://pleasanter.example.com/" })
@@ -437,6 +450,99 @@ finally { if (Directory.Exists(temp))
         Directory.Delete(temp, true);
     }
 }
+
+// コマンドの実行（終了コード・出力先・--json・環境変数）と、CLI の契約テスト（Core.Cli.Testing）
+var cliDir = Path.Combine(Path.GetTempPath(), "csc-cli-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(cliDir);
+try
+{
+    var cliCsv = Path.Combine(cliDir, "holidays.csv");
+    File.WriteAllText(cliCsv, "2026-01-01,元日\n2027-01-01,元日\n");
+    var cliOut = Path.Combine(cliDir, "styles");
+    var notFolder = Path.Combine(cliDir, "not-a-folder");
+    File.WriteAllText(notFolder, "x");
+    var keyFile = Path.Combine(cliDir, "api.key");
+    File.WriteAllText(keyFile, "  KEY-FILE-SECRET\n");
+
+    string[] Generate(params string[] extra) => ["generate", "--calendar-id", "none", "--csv", cliCsv, "--from", "2026", "--to", "2027", .. extra];
+    string[] Register(params string[] extra) => ["register", "--calendar-id", "none", "--csv", cliCsv, "--url", "http://127.0.0.1:1", .. extra];
+
+    async Task<(int Code, string Out, string Err)> Run(string[] cliArgs, Dictionary<string, string>? environment = null, bool cancelled = false)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        using var cancellation = new CancellationTokenSource();
+        if (cancelled)
+        {
+            cancellation.Cancel();
+        }
+
+        var code = await CliApplication.RunAsync(CalendarStyleCli.Tool, CalendarStyleCli.Handlers, cliArgs, stdout, stderr, TextReader.Null, name => environment?.GetValueOrDefault(name), cancellation.Token);
+        return (code, stdout.ToString(), stderr.ToString());
+    }
+
+    var done = await Run(Generate("--output", cliOut));
+    Check(done.Code == 0 && done.Out.Trim() == "[OK] Done. 2 holiday(s)." && done.Err.Contains("Wrote ", StringComparison.Ordinal), "Result goes to stdout and progress to stderr");
+    File.WriteAllText(Path.Combine(cliOut, "vvcsc_2020.css"), "/* old */");
+    var warned = await Run(Generate("--output", cliOut, "--json"));
+    Check(warned.Code == 0 && warned.Err.Contains("[WARN] Obsolete style 'vvcsc_2020'", StringComparison.Ordinal), "Warnings go to stderr with [WARN]");
+    using (var json = System.Text.Json.JsonDocument.Parse(warned.Out))
+    {
+        var root = json.RootElement;
+        Check(root.GetProperty("command").GetString() == "generate" && root.GetProperty("ok").GetBoolean() && root.GetProperty("holidayCount").GetInt32() == 2
+            && root.GetProperty("styles").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["vvcsc_core", "vvcsc_2026", "vvcsc_2027"])
+            && root.GetProperty("deletedStyles").GetArrayLength() == 0
+            && root.GetProperty("warnings")[0].GetProperty("code").GetString() == "ObsoleteStyle", "--json result of generate");
+    }
+
+    var pruned = await Run(Generate("--output", cliOut, "--prune", "--json"));
+    Check(pruned.Code == 0 && pruned.Out.Contains("\"deletedStyles\":[\"vvcsc_2020\"]", StringComparison.Ordinal), "--json lists deleted styles");
+
+    var unexpected = await Run(Generate("--output", notFolder, "--json"));
+    Check(unexpected.Code == 1 && unexpected.Err.Trim() == "[ERROR] An unexpected error occurred." && unexpected.Out.Contains("UnexpectedError", StringComparison.Ordinal), "Unexpected exceptions exit with 1 and no exception text");
+    var interrupted = await Run(Generate("--output", cliOut), cancelled: true);
+    Check(interrupted.Code == 130 && interrupted.Err.Trim() == "[ERROR] Canceled.", "Cancellation exits with 130");
+    var noArguments = await Run([]);
+    Check(noArguments.Code == 2 && noArguments.Out.Length == 0, "No arguments is a usage error");
+    var help = await Run(["help"]);
+    Check(help.Code == 0 && help.Out.Contains("register", StringComparison.Ordinal), "help still shows the help");
+
+    var oldKey = await Run(Register(), new() { ["CALENDARSTYLE_PLEASANTER_API_KEY"] = "OLD-SECRET" });
+    Check(oldKey.Code == 2 && oldKey.Err.Contains("VVPT_PLEASANTER_API_KEY", StringComparison.Ordinal) && !oldKey.Err.Contains("OLD-SECRET", StringComparison.Ordinal), "The old API key variable is not read");
+    var fromFile = await Run(Register(), new() { ["VVPT_PLEASANTER_API_KEY_FILE"] = keyFile });
+    Check(fromFile.Code == 2 && fromFile.Err.Contains("Could not connect", StringComparison.Ordinal) && !fromFile.Err.Contains("KEY-FILE-SECRET", StringComparison.Ordinal), "VVPT_PLEASANTER_API_KEY_FILE is read");
+    var both = await Run(Register(), new() { ["VVPT_PLEASANTER_API_KEY"] = "KEY-SECRET", ["VVPT_PLEASANTER_API_KEY_FILE"] = keyFile });
+    Check(both.Code == 2 && both.Err.Contains("Set only one", StringComparison.Ordinal) && !both.Err.Contains("SECRET", StringComparison.Ordinal), "API key and API key file together are rejected");
+
+    var contract = new CliContract
+    {
+        Name = "calendar-style-creator",
+        Tool = CalendarStyleCli.Tool,
+        Run = CliContract.RunnerFor(CalendarStyleCli.Tool, CalendarStyleCli.Handlers),
+        Scenarios =
+        [
+            new() { Name = "generate", Args = Generate("--output", cliOut), Outcome = CliOutcome.Success, RequiresOkLine = true },
+            new() { Name = "generate json", Args = Generate("--output", cliOut, "--json"), Outcome = CliOutcome.Success, Json = CliJsonKind.Result, Command = "generate" },
+            new() { Name = "generate bad site", Args = Generate("--output", cliOut, "--site-id", "1"), Outcome = CliOutcome.UsageError },
+            new() { Name = "generate bad site json", Args = Generate("--output", cliOut, "--site-id", "1", "--json"), Outcome = CliOutcome.UsageError, Json = CliJsonKind.Result, Command = "generate" },
+            new() { Name = "generate unexpected", Args = Generate("--output", notFolder), Outcome = CliOutcome.Failed },
+            new() { Name = "generate unexpected json", Args = Generate("--output", notFolder, "--json"), Outcome = CliOutcome.Failed, Json = CliJsonKind.Result, Command = "generate" },
+            new() { Name = "generate interrupted", Args = Generate("--output", cliOut), Outcome = CliOutcome.Interrupted },
+            new() { Name = "register unreachable", Args = Register(), Outcome = CliOutcome.UsageError, Environment = new Dictionary<string, string> { ["VVPT_PLEASANTER_API_KEY"] = "KEY-SECRET" }, Secrets = ["KEY-SECRET"] },
+            new() { Name = "register without key", Args = Register("--json"), Outcome = CliOutcome.UsageError, Json = CliJsonKind.Result, Command = "register" },
+        ],
+        ArgumentForms =
+        [
+            new() { Name = "generate", Forms = [Generate("/output", cliOut), Generate("--output=" + cliOut), Generate("-output:" + cliOut)] },
+        ],
+    };
+    foreach (var rule in CliContractRules.All)
+    {
+        var evaluation = await CliContractChecker.EvaluateAsync(contract, rule);
+        Check(evaluation.Unexpected.Count == 0, "CLI contract " + rule + ": " + string.Join("; ", evaluation.Unexpected.Select(v => $"[{v.Case}] {v.Message}")));
+    }
+}
+finally { Directory.Delete(cliDir, true); }
 
 Console.WriteLine($"{passed} checks passed.");
 

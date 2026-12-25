@@ -6,8 +6,10 @@ namespace VehicleVision.PleasanterTools.CalendarStyleCreator;
 /// .css は適用サイトなどの指定を持てず全ページに適用されるため、サイトを限定するときは API 登録を使う。
 /// 接頭辞で始まる .css だけを管理対象とし、他のファイルには触れない。
 /// </summary>
-public sealed class FileStyleSink(string directory) : IStyleSink
+public sealed class FileStyleSink(string directory, RuntimeLog? log = null) : IStyleSink
 {
+    private readonly RuntimeLog log = log ?? RuntimeLog.ForConsole();
+
     public async Task WriteAsync(StyleSet set, CancellationToken cancel)
     {
         foreach (var style in set.Styles)
@@ -27,7 +29,7 @@ public sealed class FileStyleSink(string directory) : IStyleSink
         {
             var path = Path.Combine(directory, style.Name + ".css");
             await File.WriteAllTextAsync(path, style.Css, new System.Text.UTF8Encoding(false), cancel);
-            RuntimeLog.WriteLine($"Wrote {path}");
+            log.Progress($"Wrote {path}");
         }
         var existing = new DirectoryInfo(directory).GetFiles(set.Prefix + "*.css").Select(f => Path.GetFileNameWithoutExtension(f.Name));
         foreach (var name in set.Obsolete(existing))
@@ -35,11 +37,11 @@ public sealed class FileStyleSink(string directory) : IStyleSink
             if (set.Prune)
             {
                 File.Delete(Path.Combine(directory, name + ".css"));
-                RuntimeLog.WriteLine($"Deleted obsolete style '{name}'.");
+                log.Deleted(name, $"Deleted obsolete style '{name}'.");
             }
             else
             {
-                RuntimeLog.WriteLine($"WARNING: Obsolete style '{name}' remains. Use /prune to delete styles that start with the prefix and are no longer generated.");
+                log.Warn("ObsoleteStyle", $"Obsolete style '{name}' remains. Use /prune to delete styles that start with the prefix and are no longer generated.");
             }
         }
     }

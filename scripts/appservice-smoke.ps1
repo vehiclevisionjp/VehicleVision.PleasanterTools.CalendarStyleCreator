@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Force $parameters | Out-Null
 @{ Prune = $true; OutputPath = $styles } | ConvertTo-Json | Set-Content (Join-Path $parameters 'Placement.json') -Encoding utf8
 @{ Prefix = 'Smoke_' } | ConvertTo-Json | Set-Content (Join-Path $parameters 'Style.json') -Encoding utf8
 $app = Join-Path $wwwroot 'CalendarStyleCreator/VehicleVision.PleasanterTools.CalendarStyleCreator.dll'
-$names = @('WEBSITE_SITE_NAME','WEBSITE_INSTANCE_ID','DOTNET_ENVIRONMENT','CALENDARSTYLE_PLEASANTER_API_KEY','CALENDARSTYLE_ICAL_BEARER_TOKEN','CALENDARSTYLE_ICAL_BASIC_USER')
+$names = @('WEBSITE_SITE_NAME','WEBSITE_INSTANCE_ID','DOTNET_ENVIRONMENT','VVPT_PLEASANTER_API_KEY','CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN','CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER','VVPT_PLEASANTER_API_KEY_FILE')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 $count = 0
@@ -39,17 +39,18 @@ try {
     $env:WEBSITE_SITE_NAME = 'CalendarStyleCreator-local-appservice-test'
     $env:WEBSITE_INSTANCE_ID = 'local-test-instance'
     $env:DOTNET_ENVIRONMENT = 'Production'
-    $env:CALENDARSTYLE_PLEASANTER_API_KEY = ''
-    $env:CALENDARSTYLE_ICAL_BEARER_TOKEN = ''
-    $env:CALENDARSTYLE_ICAL_BASIC_USER = ''
+    $env:VVPT_PLEASANTER_API_KEY = ''
+    $env:VVPT_PLEASANTER_API_KEY_FILE = ''
+    $env:CALENDAR_STYLE_CREATOR_ICAL_BEARER_TOKEN = ''
+    $env:CALENDAR_STYLE_CREATOR_ICAL_BASIC_USER = ''
     Push-Location $outside
     try {
-        Invoke-Checked -Arguments @('help') -ExpectedText 'Usage: CalendarStyleCreator'
+        Invoke-Checked -Arguments @('help') -ExpectedText 'Register the extended styles'
         # 既定のパラメーター（Pleasanter と同じ App_Data/Parameters 構成）が配布物に含まれる。
         foreach ($file in 'Holidays.json', 'Style.json', 'Placement.json') { if (-not (Test-Path -LiteralPath (Join-Path $wwwroot "CalendarStyleCreator/App_Data/Parameters/$file"))) { throw "Default parameter file is missing from the package: $file" } }
         $script:count++
         # ネットワークを使わない取得元（CSV のみ）で、本体の ExtendedStyles フォルダへエクスポートする。
-        Invoke-Checked -Arguments @('generate','/calendar-id','none','/csv',$csv,'/from','2026','/to','2027','/output',$styles) -ExpectedText 'Done. 7 holiday'
+        Invoke-Checked -Arguments @('generate','/calendar-id','none','/csv',$csv,'/from','2026','/to','2027','/output',$styles) -ExpectedText '\[OK\] Done\. 7 holiday'
         $core = Join-Path $styles 'vvcsc_core.css'
         $year = Join-Path $styles 'vvcsc_2026.css'
         if (-not (Test-Path -LiteralPath $core) -or -not (Test-Path -LiteralPath (Join-Path $styles 'vvcsc_2027.css'))) { throw 'Core and per-year styles were not generated.' }
@@ -62,25 +63,25 @@ try {
         # 管理対象（接頭辞）の古いファイルは /prune のときだけ消え、それ以外のファイルには触れない。
         Set-Content -LiteralPath (Join-Path $styles 'vvcsc_2025.css') -Value '/* old */'
         Set-Content -LiteralPath (Join-Path $styles 'mine.css') -Value '/* mine */'
-        Invoke-Checked -Arguments @('generate','/calendar-id','none','/csv',$csv,'/from','2026','/to','2027','/output',$styles) -ExpectedText 'WARNING: Obsolete style'
+        Invoke-Checked -Arguments @('generate','/calendar-id','none','/csv',$csv,'/from','2026','/to','2027','/output',$styles) -ExpectedText '\[WARN\] Obsolete style'
         if (-not (Test-Path -LiteralPath (Join-Path $styles 'vvcsc_2025.css'))) { throw 'Obsolete file was deleted without /prune.' }
         Invoke-Checked -Arguments @('generate','/calendar-id','none','/csv',$csv,'/from','2026','/to','2027','/output',$styles,'/prune') -ExpectedText 'Deleted obsolete style'
         if ((Test-Path -LiteralPath (Join-Path $styles 'vvcsc_2025.css')) -or -not (Test-Path -LiteralPath (Join-Path $styles 'mine.css'))) { throw '/prune did not limit itself to managed files.' }
         $script:count++
-        Invoke-Checked -Arguments @('generate','/parameters',$parameters) -ExpectedText 'Done. 7 holiday'
+        Invoke-Checked -Arguments @('generate','/parameters',$parameters) -ExpectedText '\[OK\] Done\. 7 holiday'
         if (-not (Test-Path -LiteralPath (Join-Path $styles 'Smoke_core.css')) -or -not (Test-Path -LiteralPath (Join-Path $styles 'Smoke_2026.css'))) { throw 'Parameter files were not applied.' }
         $script:count++
         Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/output',$styles,'/site-id','100') -ExpectedExit 2 -ExpectedText 'applies to all sites'
-        Invoke-Checked -Arguments @('generate','-output',$styles,'/csv',$csv,'/calendar-id','none','/from','2026','/to','2027') -ExpectedText 'Done. 7 holiday'
-        Invoke-Checked -Arguments @('generate','-bogus',$styles,'/csv',$csv) -ExpectedExit 2 -ExpectedText 'Options start with /'
+        Invoke-Checked -Arguments @('generate','-output',$styles,'/csv',$csv,'/calendar-id','none','/from','2026','/to','2027') -ExpectedText '\[OK\] Done\. 7 holiday'
+        Invoke-Checked -Arguments @('generate','-bogus',$styles,'/csv',$csv) -ExpectedExit 2 -ExpectedText 'Unknown option or argument'
         # /output も /p も省略: 隣の Implem.Pleasanter を既定の出力先にする（配布 ZIP の標準の配置）。
         Remove-Item -LiteralPath (Join-Path $styles 'vvcsc_2026.css')
-        Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/from','2026','/to','2026') -ExpectedText 'Done. 7 holiday'
+        Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/from','2026','/to','2026') -ExpectedText '\[OK\] Done\. 7 holiday'
         if (-not (Test-Path -LiteralPath (Join-Path $styles 'vvcsc_2026.css'))) { throw 'The default output folder beside the tool was not used.' }
-        Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/p',$pleasanter,'/from','2026','/to','2026') -ExpectedText 'Done. 7 holiday'
+        Invoke-Checked -Arguments @('generate','/csv',$csv,'/calendar-id','none','/p',$pleasanter,'/from','2026','/to','2026') -ExpectedText '\[OK\] Done\. 7 holiday'
         Invoke-Checked -Arguments @('generate','/ical-url','http://example.invalid/a.ics','/output',$styles) -ExpectedExit 2 -ExpectedText 'must be an absolute https URL'
         # API 登録: 到達できない URL でも資格情報を出力せず、英語のエラーで終了する。
-        $env:CALENDARSTYLE_PLEASANTER_API_KEY = 'PRIVATE_TEST_MARKER_DO_NOT_LOG'
+        $env:VVPT_PLEASANTER_API_KEY = 'PRIVATE_TEST_MARKER_DO_NOT_LOG'
         Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','http://127.0.0.1:1') -ExpectedExit 2 -ExpectedText 'Could not connect to Pleasanter'
         Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','http://pleasanter.example.invalid') -ExpectedExit 2 -ExpectedText 'must be https'
         Invoke-Checked -Arguments @('register','/calendar-id','none','/csv',$csv,'/url','ftp://pleasanter.example.invalid') -ExpectedExit 2 -ExpectedText 'must be https'
